@@ -329,6 +329,35 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
     paint_remote(ui, &url, rect, radius, uv, Color32::WHITE);
 }
 
+/// Vinyl-inspired cover placeholder using the active theme's glass surface and accent.
+pub fn paint_vinyl_placeholder(ui: &Ui, rect: Rect, radius: f32, accent: Color32) {
+    let p = ui.painter();
+    p.rect_filled(rect, radius, theme::glass_panel(0.10));
+    let side = rect.width().min(rect.height());
+    let center = rect.center();
+    let max_r = side * 0.36;
+    let min_r = side * 0.14;
+    for i in 0..4 {
+        let t = i as f32 / 3.0;
+        let r = min_r + (max_r - min_r) * t;
+        p.circle_stroke(center, r, egui::Stroke::new(1.0, theme::glass(0.10)));
+    }
+    p.circle_filled(center, side * 0.095, accent);
+}
+
+/// Like [`paint_cover_px`], but renders [`paint_vinyl_placeholder`] underneath while loading
+/// or when no thumbnail is available.
+pub fn paint_cover_px_vinyl(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, px: u32, accent: Color32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    paint_vinyl_placeholder(ui, rect, radius, accent);
+    let px = fetch_px(px);
+    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
+    let url = steady_url(ui.ctx(), &t.url, px);
+    paint_remote(ui, &url, rect, radius, t.square_uv(), Color32::WHITE);
+}
+
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
     let ppp = ui.ctx().pixels_per_point();

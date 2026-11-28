@@ -256,28 +256,52 @@ fn controls(app: &mut App, ui: &mut Ui, r: Rect, now: f64) {
         };
     }
 
-    // Up next and Lyrics (the side panel's two views), as two tabs side by side, along
-    // the bottom with room between them and the transport.
+    // Cover, Up next and Lyrics as three themed tabs along the bottom.
     let by = r.bottom() - 30.0;
     let no_lyrics = app.no_lyrics();
-    let gap = 10.0;
-    let w = (r.width() - gap) / 2.0;
-    for (k, (tab, glyph, label)) in [(NpTab::UpNext, icon::LIST_MUSIC, "Up next"), (NpTab::Lyrics, icon::MIC_VOCAL, "Lyrics")].into_iter().enumerate() {
-        let on = app.np_tab == tab && !(tab == NpTab::Lyrics && no_lyrics);
+    let gap = 8.0;
+    let tabs = [
+        (NpTab::Art, icon::DISC_3, "Cover"),
+        (NpTab::UpNext, icon::LIST_MUSIC, "Up next"),
+        (NpTab::Lyrics, icon::MIC_VOCAL, "Lyrics"),
+    ];
+    let w = (r.width() - gap * (tabs.len() as f32 - 1.0)) / tabs.len() as f32;
+    let active_tab = if app.np_tab == NpTab::Lyrics && no_lyrics { NpTab::Art } else { app.np_tab };
+    let look = app.look();
+    let chip_style = look.app.chip;
+    let chip_radius = (look.chrome.radius * 0.55).clamp(8.0, 18.0);
+    let (on_fill, on_fg) = match chip_style {
+        crate::preset::ChipStyle::Accent => (accent, widgets::contrast(accent)),
+        _ => (Color32::WHITE, Color32::BLACK),
+    };
+    for (k, (tab, glyph, label)) in tabs.into_iter().enumerate() {
+        let on = active_tab == tab;
         let chip = Rect::from_min_size(pos2(r.left() + k as f32 * (w + gap), by - 18.0), vec2(w, 36.0));
         let resp = named(ui.interact(chip, ui.scope_id().with(("np-tab", label)), Sense::click()), label);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.2);
         let off = tab == NpTab::Lyrics && no_lyrics;
         let a = if off { 0.4 } else { 1.0 };
-        ui.painter().rect_filled(chip, 18.0, theme::with_alpha(theme::lerp_color(Color32::from_white_alpha(26), Color32::WHITE, s), a));
-        let fg = theme::with_alpha(theme::lerp_color(Color32::WHITE, Color32::BLACK, s), a);
-        let g = widgets::galley(ui, label, theme::semibold(13.5), fg, 200.0);
-        let x = chip.center().x - (g.size().x + 22.0) / 2.0;
-        icon_at(ui, pos2(x + 7.0, by), glyph, 15.0, fg);
-        ui.painter().galley(pos2(x + 22.0, by - g.size().y / 2.0), g, fg);
+        let off_fill = if chip_style == crate::preset::ChipStyle::Outline {
+            Color32::TRANSPARENT
+        } else {
+            theme::glass(0.10)
+        };
+        ui.painter().rect_filled(chip, chip_radius, theme::with_alpha(theme::lerp_color(off_fill, on_fill, s), a));
+        if chip_style == crate::preset::ChipStyle::Outline {
+            ui.painter().rect_stroke(
+                chip,
+                chip_radius,
+                egui::Stroke::new(1.0, theme::with_alpha(theme::glass(0.32), (1.0 - s) * a)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = theme::with_alpha(theme::lerp_color(Color32::WHITE, on_fg, s), a);
+        let g = widgets::galley(ui, label, theme::semibold(13.0), fg, (w - 28.0).max(20.0));
+        let x = chip.center().x - (g.size().x + 20.0) / 2.0;
+        icon_at(ui, pos2(x + 7.0, by), glyph, 14.5, fg);
+        ui.painter().galley(pos2(x + 20.0, by - g.size().y / 2.0), g, fg);
         if resp.clicked() && !off {
-            // Tapping the view that's showing goes back to the artwork alone.
-            app.np_tab = if app.np_tab == tab { NpTab::Art } else { tab };
+            app.np_tab = tab;
         }
     }
 }
@@ -297,22 +321,64 @@ fn like_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32) {
 }
 
 /// Now playing's artwork view on a phone, laid out in `col`, as a music player has it:
-/// the cover across the width, then the title with the heart beside it, and the artists.
-/// False off a phone, for the desktop's own.
+/// the cover across the width (respecting the active theme's [`CoverStyle`]), then the
+/// title with the heart beside it, and the artists. False off a phone, for the desktop's own.
 pub(super) fn np_cover(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track) -> bool {
     if !phone(ui.ctx()) {
         return false;
     }
-    let cs = &app.look().cover;
+    use crate::preset::Shape;
+    let look = app.look();
+    let cs = &look.cover;
+    let accent = app.accent_color();
     // In line with the seek bar under it.
     let col = col.shrink2(vec2(4.0, 0.0));
     // Room under the cover for the title and artists.
     const TEXT_H: f32 = 76.0;
-    let side = col.width().min(col.height() - TEXT_H).max(120.0);
+    let side = (col.width().min(col.height() - TEXT_H) * cs.size.clamp(0.7, 1.05)).min(col.width()).max(120.0);
     let top = col.top() + ((col.height() - side - TEXT_H) * 0.4).max(0.0);
     let art = Rect::from_min_size(pos2(col.center().x - side / 2.0, top), Vec2::splat(side));
-    let radius = cs.radius.clamp(0.0, side / 2.0).max(8.0);
-    widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
+    let round = cs.shape != Shape::Rounded;
+    let radius = if round { side / 2.0 } else { cs.radius.clamp(0.0, side / 2.0).max(12.0) };
+    let cr = egui::CornerRadius::same(radius.min(255.0) as u8);
+    if cs.glow > 0.0 {
+        let s = egui::epaint::Shadow {
+            offset: [0, 12],
+            blur: 72,
+            spread: 4,
+            color: theme::with_alpha(accent, cs.glow.min(1.0) * 0.65),
+        };
+        ui.painter().add(s.as_shape(art, cr));
+    }
+    if cs.shadow > 0.0 {
+        widgets::soft_shadow(ui, art, radius.min(255.0), 48.0, cs.shadow.min(1.0));
+    }
+    let px = (side * ui.ctx().pixels_per_point()) as u32;
+    let tint = Color32::from_gray((cs.brightness.clamp(0.1, 1.0) * 255.0) as u8);
+    if round {
+        if cs.shape == Shape::Record && app.playing() {
+            let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
+            app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / cs.spin_secs.max(4.0) as f64) % std::f64::consts::TAU;
+        }
+        let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
+        widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
+        if cs.shape == Shape::Record {
+            let p = ui.painter();
+            for i in 1..6 {
+                p.circle_stroke(art.center(), side / 2.0 * (0.42 + i as f32 * 0.1), egui::Stroke::new(1.0, theme::shade(0.18)));
+            }
+            p.circle_filled(art.center(), side * 0.09, theme::shade(0.35));
+            p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
+        }
+    } else {
+        widgets::paint_cover_px_vinyl(ui, art, &track.thumbs, radius, px, accent);
+        if cs.brightness < 0.99 {
+            ui.painter().rect_filled(art, cr, theme::shade(1.0 - cs.brightness));
+        }
+    }
+    if named(ui.interact(art, ui.scope_id().with(("np-cover-tap", &track.id)), Sense::click()), if app.playing() { "Pause" } else { "Play" }).clicked() {
+        app.actions.push(Action::TogglePlay);
+    }
     let title_y = art.bottom() + 20.0;
     let text_w = side - 48.0;
     text_at(ui, pos2(art.left(), title_y), &track.title, theme::bold(22.0), Color32::WHITE, text_w);
@@ -322,19 +388,42 @@ pub(super) fn np_cover(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::mod
     true
 }
 
-/// While Lyrics or Up next fill now playing, the song stays in sight in its header, between
-/// the close button and the menu: a small cover, the title and artists, and the heart.
+/// In Cover mode, shows "Now playing" in the header; while Lyrics or Up next fill now
+/// playing, cross-fades to the song's small cover, title, artists, and heart.
 pub(super) fn np_header(app: &mut App, ui: &mut Ui, header: Rect, track: &crate::model::Track) {
     if !phone(ui.ctx()) {
         return;
     }
     let panel = app.np_tab == NpTab::UpNext || (app.np_tab == NpTab::Lyrics && !app.no_lyrics());
     let v = theme::anim_bool(ui.ctx(), "np-header-song", panel, 0.25);
+    // Clear of the close button on the left and the ⋯ menu on the right.
+    let r = Rect::from_min_max(pos2(header.left() + 50.0, header.top()), pos2(header.right() - 50.0, header.bottom()));
+    if v < 1.0 {
+        ui.painter().text(
+            pos2(r.left(), r.center().y),
+            Align2::LEFT_CENTER,
+            "Now playing",
+            theme::bold(17.0),
+            theme::with_alpha(Color32::WHITE, 1.0 - v),
+        );
+        if let Some(rem) = app.sleep_timer_remaining() {
+            let label = super::playback::fmt_countdown(rem);
+            let accent = app.accent_color();
+            let g = widgets::galley(ui, &label, theme::semibold(12.5), Color32::WHITE, 90.0);
+            let pill_w = g.size().x + 20.0;
+            let pill = Rect::from_min_size(pos2(r.right() - pill_w, r.center().y - 13.0), vec2(pill_w, 26.0));
+            let resp = named(ui.interact(pill, ui.scope_id().with("np-sleep-badge"), Sense::click()), "Cancel sleep timer");
+            ui.painter().rect_filled(pill, 13.0, theme::with_alpha(accent, 0.25 * (1.0 - v)));
+            ui.painter().rect_stroke(pill, 13.0, egui::Stroke::new(1.0, theme::with_alpha(accent, 0.65 * (1.0 - v))), egui::StrokeKind::Inside);
+            ui.painter().galley(pill.center() - g.size() / 2.0, g, theme::with_alpha(Color32::WHITE, 1.0 - v));
+            if resp.clicked() {
+                app.cancel_sleep_timer();
+            }
+        }
+    }
     if v <= 0.0 {
         return;
     }
-    // Clear of the close button on the left and the ⋯ menu on the right.
-    let r = Rect::from_min_max(pos2(header.left() + 50.0, header.top()), pos2(header.right() - 50.0, header.bottom()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
     child.multiply_opacity(v);
     let ui = &mut child;
@@ -401,7 +490,8 @@ pub(super) fn pace(app: &App, ctx: &egui::Context) -> bool {
     }
     if app.playing() || app.buffering {
         let lyrics = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
-        let ms = if lyrics || widgets::equalizer_shown(ctx) { 33 } else { 500 };
+        let spinning = app.np_open && app.np_tab == NpTab::Art && app.look().cover.shape == crate::preset::Shape::Record;
+        let ms = if lyrics || spinning || widgets::equalizer_shown(ctx) { 33 } else { 500 };
         ctx.request_repaint_after(std::time::Duration::from_millis(ms));
     }
     true
@@ -448,7 +538,7 @@ pub(super) fn divider_due(ui: &Ui) -> bool {
 }
 
 /// Settings (sections and rows, by title) that do nothing in the Android build: the
-/// window, tray and taskbar, updates, files, Discord and the like, video, and themes.
+/// window, tray and taskbar, updates, files, Discord and the like, and video.
 pub(super) fn hidden_setting(title: &str) -> bool {
     const HIDDEN: &[&str] = &[
         "Window",
@@ -458,7 +548,6 @@ pub(super) fn hidden_setting(title: &str) -> bool {
         "Keyboard shortcuts",
         "Connections",
         "Import",
-        "Themes",
         "Output device",
         "Show music videos",
         "Ambient light",

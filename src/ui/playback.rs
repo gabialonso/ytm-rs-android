@@ -3,7 +3,7 @@
 //! the session kept across launches and devices.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::audio::AudioCmd;
 use crate::backend::{self, Req};
@@ -450,6 +450,53 @@ impl App {
             self.prefetch_next();
         }
     }
+
+    /// Schedule playback to pause after `duration`.
+    pub(super) fn set_sleep_timer(&mut self, duration: Duration) {
+        self.sleep_timer = Some(Instant::now() + duration);
+        let mins = duration.as_secs().div_ceil(60);
+        self.toast(format!("Sleep timer set for {mins} min"));
+        log::info!("sleep timer: set for {mins} min");
+    }
+
+    /// Cancel any active sleep timer.
+    pub(super) fn cancel_sleep_timer(&mut self) {
+        if self.sleep_timer.take().is_some() {
+            self.toast("Sleep timer cancelled");
+            log::info!("sleep timer: cancelled");
+        }
+    }
+
+    /// Time left on the active sleep timer, if one is running.
+    pub(super) fn sleep_timer_remaining(&self) -> Option<Duration> {
+        self.sleep_timer.map(|until| until.saturating_duration_since(Instant::now()))
+    }
+
+    /// Check the sleep timer on each `App::tick` (including Android's background thread).
+    /// Pauses playback using the player's pause command once the deadline is reached.
+    pub(super) fn check_sleep_timer(&mut self, ctx: &egui::Context) {
+        let Some(until) = self.sleep_timer else { return };
+        let now = Instant::now();
+        if now >= until {
+            self.sleep_timer = None;
+            if self.playing() || self.buffering {
+                self.audio.send(AudioCmd::Pause);
+            }
+            self.toast("Sleep timer paused playback");
+            log::info!("sleep timer: paused playback");
+        } else {
+            let rem = until.saturating_duration_since(now);
+            ctx.request_repaint_after(rem.min(Duration::from_secs(1)));
+        }
+    }
+}
+
+pub(super) fn fmt_countdown(rem: Duration) -> String {
+    let secs = rem.as_secs();
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 fn unix_now() -> u64 {
