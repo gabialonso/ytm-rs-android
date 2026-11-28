@@ -1330,6 +1330,25 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.crossfade_skips, "Crossfade when skipping");
             });
         }
+        divider(ui);
+        let sleep_rem = app.sleep_timer_remaining();
+        let sleep_desc = match sleep_rem {
+            Some(rem) => format!("Pausing playback in {}.", super::playback::fmt_countdown(rem)),
+            None => "Automatically pause playback after a set duration.".to_owned(),
+        };
+        setting_row(ui, "Sleep timer", Some(&sleep_desc), |ui| {
+            super::mobile::wrapped_or_scroll(ui, "sleep-timer-presets", |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if widgets::chip(ui, "Off", sleep_rem.is_none()).clicked() {
+                    app.cancel_sleep_timer();
+                }
+                for mins in [15u64, 30, 45, 60] {
+                    if widgets::chip(ui, &format!("{mins}m"), false).clicked() {
+                        app.set_sleep_timer(std::time::Duration::from_secs(mins * 60));
+                    }
+                }
+            });
+        });
     });
     settings_section(ui, "Sound", None, None, |ui| {
         setting_row(ui, "Volume normalization", Some("Turn loud songs down to the same level, like YouTube Music does."), |ui| {

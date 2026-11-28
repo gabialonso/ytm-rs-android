@@ -692,6 +692,8 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             lyric_options(app, ui);
             menu_divider(ui);
         }
+        sleep_timer_options(app, ui);
+        menu_divider(ui);
         let liked = app.heard_liked();
         let asked = app.actions.len();
         widgets::song_actions(ui, track, liked, None, &mut app.actions);
@@ -754,6 +756,29 @@ fn menu_divider(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r.shrink2(vec2(8.0, 0.0)), 0.0, theme::glass_panel(0.08));
     ui.add_space(5.0);
+}
+
+fn sleep_timer_options(app: &mut App, ui: &mut Ui) {
+    let rem = app.sleep_timer_remaining();
+    let caption = match rem {
+        Some(d) => format!("SLEEP TIMER · {}", super::playback::fmt_countdown(d)),
+        None => "SLEEP TIMER".to_owned(),
+    };
+    menu_caption(ui, &caption);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(10.0, 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    sub.spacing_mut().item_spacing.x = 4.0;
+    for mins in [5u64, 15, 30, 45, 60] {
+        let label = format!("{mins}m");
+        if mini_text(&mut sub, &label, false, &format!("Pause after {mins} minutes")).clicked() {
+            app.set_sleep_timer(std::time::Duration::from_secs(mins * 60));
+            ui.close();
+        }
+    }
+    if rem.is_some() && mini_text(&mut sub, "Off", true, "Cancel sleep timer").clicked() {
+        app.cancel_sleep_timer();
+        ui.close();
+    }
 }
 
 /// A lyrics source: its sync type's dot, name and sync type, with a check on the one shown.

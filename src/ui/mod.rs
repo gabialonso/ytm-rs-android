@@ -358,6 +358,8 @@ pub struct App {
     crossfade_skips: bool,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
+    /// When the sleep timer should pause playback (`None` when off).
+    sleep_timer: Option<std::time::Instant>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
@@ -634,6 +636,7 @@ impl App {
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             handoff: false,
+            sleep_timer: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             segments: None,
@@ -648,7 +651,12 @@ impl App {
             wheel_pending: egui::Vec2::ZERO,
             wheel_mods: egui::Modifiers::NONE,
             np_open: false,
-            np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            np_tab: match get("np_tab").as_deref() {
+                Some("art") => NpTab::Art,
+                Some("upnext") => NpTab::UpNext,
+                Some("lyrics") => NpTab::Lyrics,
+                _ => if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            },
             queue_open: false,
             row_drag: None,
             settings_tab: Default::default(),
@@ -934,6 +942,7 @@ impl App {
         self.sync_look();
         self.pump(now);
         self.skip_segments(ctx, now);
+        self.check_sleep_timer(ctx);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {
@@ -1308,6 +1317,15 @@ impl eframe::App for App {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
+        storage.set_string(
+            "np_tab",
+            match self.np_tab {
+                NpTab::Art => "art",
+                NpTab::UpNext => "upnext",
+                NpTab::Lyrics => "lyrics",
+            }
+            .to_owned(),
+        );
         // Background test runs leave the user's real "last song" alone unless asked.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
         if let Some(s) = self.session_json().filter(|_| !test_run) {
